@@ -88,13 +88,20 @@ func TestOrdersEvents(t *testing.T) {
 		{
 			name:      "a detail that is not an OrderPaid",
 			payload:   eventBridgeEvent("OrderPaid", `{"orderId":"not-a-uuid"}`),
-			want:      "decode OrderPaid detail",
-			errorType: "SemanticError",
+			want:      "(OrderPaid): parse",
+			errorType: "ParseError",
+			logged:    msgHandlerError,
+		},
+		{
+			name:      "a detail that its Validate rejects",
+			payload:   eventBridgeEvent("OrderPaid", `{}`),
+			want:      "orderId is required",
+			errorType: "ParseError",
 			logged:    msgHandlerError,
 		},
 		{
 			name:      "a detail-type nobody handles",
-			payload:   eventBridgeEvent("OrderShipped", `{}`),
+			payload:   eventBridgeEvent("OrderShipped", `{"orderId":"`+uuid.New().String()+`"}`),
 			want:      `unknown detail-type "OrderShipped"`,
 			errorType: "HandlerError",
 			logged:    msgHandlerError,

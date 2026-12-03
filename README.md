@@ -20,7 +20,7 @@ go get github.com/alessandrolattao/lambda-framework-go
 
 | Package    | What it does |
 |------------|--------------|
-| `framework` | `Container` with the dependencies; `Get`/`Post`/`Put`/`Patch`/`Delete`, then `HTTP` for API Gateway HTTP APIs or `REST` for REST APIs; `Stream` for a REST API endpoint that streams its response; `Handle` and `Consume` for every other event; error and panic reporting |
+| `framework` | `Container` with the dependencies; `Get`/`Post`/`Put`/`Patch`/`Delete`, then `HTTP` for API Gateway HTTP APIs or `REST` for REST APIs; `Stream` for a REST API endpoint that streams its response; `ConsumeEventBridge` for an EventBridge consumer with a typed detail; `Handle` and `Consume` for every other event; error and panic reporting |
 | `request`  | What typed binding does not cover: the claims API Gateway's authorizer verified, the client IP behind trusted proxies, comma-separated id lists |
 | `response` | The error envelope, success responses with cache headers, CSV and content negotiation, server-sent events |
 | `migrate`  | The business handler of a migration Lambda: goose SQL migrations on Aurora DSQL (or Postgres) |
@@ -96,6 +96,40 @@ lambda.Start(c.Consume(func(ctx context.Context, c *framework.Container, e event
 	return nil
 }))
 ```
+
+An EventBridge consumer can take the detail already decoded, with
+`ConsumeEventBridge`: the framework decodes it into your type with the
+Powertools parser and calls its `Validate` method, if it has one, before the
+handler runs. The rest of the event (`e.ID`, `e.DetailType`, `e.Source`,
+`e.Time`...) is there as usual.
+
+```go
+type orderPaid struct {
+	OrderID uuid.UUID `json:"orderId"`
+}
+
+func (o orderPaid) Validate() error {
+	if o.OrderID == uuid.Nil() {
+		return errors.New("orderId is required")
+	}
+	return nil
+}
+
+func markPaid(ctx context.Context, c *framework.Container, e framework.EventBridgeEvent[orderPaid]) error {
+	db, err := c.DB(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx, "UPDATE orders SET status = 'paid' WHERE id = $1", e.Detail.OrderID)
+	return err
+}
+
+lambda.Start(c.ConsumeEventBridge(markPaid))
+```
+
+A detail that does not decode, or that `Validate` rejects, fails the
+invocation with a `parser.ErrParse` error that names the event (its
+`errorType` is `ParseError`), and the handler never runs.
 
 The other Powertools utilities (batch, idempotency, parameters, feature flags,
 validation, parser...) work inside these handlers as they do anywhere.

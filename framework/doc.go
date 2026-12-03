@@ -35,6 +35,12 @@
 //
 //	lambda.Start(c.Consume(handleOrderPlaced))
 //
+// An EventBridge consumer can use ConsumeEventBridge instead, and receive the
+// detail already decoded into its own type and validated, with the rest of
+// the event around it:
+//
+//	lambda.Start(c.ConsumeEventBridge(markPaid)) // markPaid takes an EventBridgeEvent[orderPaid]
+//
 // Every invocation runs through the Powertools decorators (the logger's
 // InjectContext, the tracer's CaptureLambdaHandler, the metrics' LogMetrics
 // when metrics are configured). A handler asks the container for the AWS

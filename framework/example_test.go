@@ -2,6 +2,7 @@ package framework_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,6 +34,25 @@ func getOrder(ctx context.Context, c *framework.Container, in getOrderInput) (or
 		return order{}, response.NotFound("orderNotFound", "no order with this id", nil)
 	}
 	return order{ID: in.ID.String()}, nil
+}
+
+// orderPlaced is the detail of an OrderPlaced event.
+type orderPlaced struct {
+	OrderID string `json:"orderId"`
+}
+
+// Validate is called once the detail is decoded, before the handler runs.
+func (o orderPlaced) Validate() error {
+	if o.OrderID == "" {
+		return errors.New("orderId is required")
+	}
+	return nil
+}
+
+// shipOrder is an EventBridge consumer with a typed detail.
+func shipOrder(ctx context.Context, c *framework.Container, e framework.EventBridgeEvent[orderPlaced]) error {
+	c.Logger.InfoContext(ctx, "shipping order", "eventId", e.ID, "orderId", e.Detail.OrderID)
+	return nil
 }
 
 // handleOrderPlaced is a consumer: it only succeeds or fails.
@@ -120,4 +140,17 @@ func ExampleContainer_Consume() {
 	err := h.Call(context.Background(), events.EventBridgeEvent{DetailType: "OrderPlaced", Detail: []byte(`{}`)})
 	fmt.Println(err)
 	// Output: <nil>
+}
+
+func ExampleContainer_ConsumeEventBridge() {
+	c := framework.New(framework.WithLogging(logging.WithWriter(io.Discard)))
+	h := c.ConsumeEventBridge(shipOrder) // in main: lambda.Start(h)
+
+	for _, detail := range []string{`{"orderId":"o-1"}`, `{}`} {
+		err := h.Call(context.Background(), events.EventBridgeEvent{ID: "evt-1", DetailType: "OrderPlaced", Detail: []byte(detail)})
+		fmt.Println(err)
+	}
+	// Output:
+	// <nil>
+	// event evt-1 (OrderPlaced): parse framework_test.orderPlaced from detail: orderId is required
 }
