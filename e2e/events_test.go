@@ -6,6 +6,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/alessandrolattao/powertools-lambda-go/eventsource"
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -68,6 +69,18 @@ func TestOrdersEvents(t *testing.T) {
 		assert.NotEqual(t, tracepb.Status_STATUS_CODE_ERROR, server.GetStatus().GetCode())
 	})
 
+	t.Run("a replay from the archive reaches the handler with its name", func(t *testing.T) {
+		id := newOrder(t)
+		inv := fn.invoke(t, eventsource.EventBridgeEvent{
+			EventBridgeEvent: eventBridgeEvent("OrderPaid", `{"orderId":"`+id+`"}`),
+			ReplayName:       "rebuild-orders",
+		})
+
+		_, failed := inv.failure()
+		require.False(t, failed, string(inv.body))
+		assert.Equal(t, "rebuild-orders", inv.recordWith(t, "order paid").str("replayName"))
+	})
+
 	// Every failure below must reach Lambda as an error, so that EventBridge
 	// retries the event and finally sends it to the DLQ, and must be written
 	// down once at Error.
@@ -109,7 +122,7 @@ func TestOrdersEvents(t *testing.T) {
 		{
 			name:      "a payload that is not an EventBridge event",
 			payload:   []byte(`"just a string"`),
-			want:      "decode events.CloudWatchEvent event",
+			want:      "decode eventsource.EventBridgeEvent event",
 			errorType: "InvalidEvent",
 			logged:    msgInvocationError,
 		},

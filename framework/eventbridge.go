@@ -4,17 +4,17 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/aws/aws-lambda-go/events"
-
+	"github.com/alessandrolattao/powertools-lambda-go/eventsource"
 	"github.com/alessandrolattao/powertools-lambda-go/parser"
 )
 
 // EventBridgeEvent is an EventBridge event whose detail is already decoded
 // into T. The embedded event carries the rest of the envelope (ID,
-// DetailType, Source, Time...); its Detail field holds the raw JSON, which
-// Detail here replaces.
+// DetailType, Source, Time...) and ReplayName, the name of the archive replay
+// that delivered the event, empty when the delivery is live; its Detail field
+// holds the raw JSON, which Detail here replaces.
 type EventBridgeEvent[T any] struct {
-	events.EventBridgeEvent
+	eventsource.EventBridgeEvent
 
 	Detail T
 }
@@ -39,15 +39,20 @@ type EventBridgeEvent[T any] struct {
 //		// e.Detail.OrderID is there and valid; e.ID, e.DetailType... as usual.
 //	}
 //
+// A consumer that decides from state outside the event can tell a replay
+// from the archive by e.ReplayName, which EventBridge sets on every event it
+// replays (the replay-name field of the envelope) and leaves empty on a live
+// delivery, a retry included.
+//
 //	lambda.Start(c.ConsumeEventBridge(markPaid))
 //
 // A detail that does not decode, or that Validate rejects, fails the
 // invocation with an error that matches parser.ErrParse and names the event:
 // it will not decode on a retry either, so after the retries it lands in the
 // DLQ, where it can be read and replayed once the code is fixed.
-func (c *Container) ConsumeEventBridge[T any](h func(context.Context, *Container, EventBridgeEvent[T]) error) Consumer[events.EventBridgeEvent] {
-	return c.Consume(func(ctx context.Context, c *Container, e events.EventBridgeEvent) error {
-		detail, err := parser.EventBridge[T](e)
+func (c *Container) ConsumeEventBridge[T any](h func(context.Context, *Container, EventBridgeEvent[T]) error) Consumer[eventsource.EventBridgeEvent] {
+	return c.Consume(func(ctx context.Context, c *Container, e eventsource.EventBridgeEvent) error {
+		detail, err := parser.EventBridge[T](e.EventBridgeEvent)
 		if err != nil {
 			return fmt.Errorf("event %s (%s): %w", e.ID, e.DetailType, err)
 		}

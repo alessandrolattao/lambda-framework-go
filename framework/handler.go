@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/alessandrolattao/powertools-lambda-go/eventsource"
 	"github.com/alessandrolattao/powertools-lambda-go/logging"
 	"github.com/alessandrolattao/powertools-lambda-go/middleware"
 	"github.com/alessandrolattao/powertools-lambda-go/tracing"
@@ -123,7 +124,7 @@ func correlationPath[E any]() string {
 		return logging.CorrelationLambdaFunctionURL
 	case events.ALBTargetGroupRequest:
 		return logging.CorrelationApplicationLoadBalancer
-	case events.EventBridgeEvent:
+	case events.EventBridgeEvent, eventsource.EventBridgeEvent:
 		return logging.CorrelationEventBridge
 	default:
 		return ""

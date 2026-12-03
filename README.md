@@ -101,7 +101,10 @@ An EventBridge consumer can take the detail already decoded, with
 `ConsumeEventBridge`: the framework decodes it into your type with the
 Powertools parser and calls its `Validate` method, if it has one, before the
 handler runs. The rest of the event (`e.ID`, `e.DetailType`, `e.Source`,
-`e.Time`...) is there as usual.
+`e.Time`...) is there as usual, and so is `e.ReplayName`: the name of the
+archive replay that delivered the event, which EventBridge sets on every event
+it replays, empty on a live delivery and on a retry. A consumer that decides
+from state outside the event can use it to act on live deliveries only.
 
 ```go
 type orderPaid struct {

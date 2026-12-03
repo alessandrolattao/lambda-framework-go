@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/aws/aws-lambda-go/events"
+
+	"github.com/alessandrolattao/powertools-lambda-go/eventsource"
 )
 
 // logEvent writes what arrived, with the attributes that matter for its kind.
@@ -47,6 +49,14 @@ func logEvent(ctx context.Context, logger *slog.Logger, event any) {
 			"eventID", e.ID,
 			"detailType", e.DetailType,
 			"source", e.Source,
+			"detail", string(e.Detail),
+		)
+	case eventsource.EventBridgeEvent:
+		logger.DebugContext(ctx, "processing EventBridge event",
+			"eventID", e.ID,
+			"detailType", e.DetailType,
+			"source", e.Source,
+			"replayName", e.ReplayName,
 			"detail", string(e.Detail),
 		)
 	case events.SQSEvent:

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/alessandrolattao/powertools-lambda-go/eventsource"
 	"github.com/alessandrolattao/powertools-lambda-go/parser"
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,8 +25,8 @@ func (o orderPaid) Validate() error {
 	return nil
 }
 
-func paidEvent(detail string) events.EventBridgeEvent {
-	return events.EventBridgeEvent{ID: "evt-1", DetailType: "OrderPaid", Source: "orders", Detail: []byte(detail)}
+func paidEvent(detail string) eventsource.EventBridgeEvent {
+	return eventsource.EventBridgeEvent{ID: "evt-1", DetailType: "OrderPaid", Source: "orders", Detail: []byte(detail)}
 }
 
 func TestConsumeEventBridge_TheHandlerGetsTheDecodedDetailAndTheEnvelope(t *testing.T) {
@@ -44,6 +44,23 @@ func TestConsumeEventBridge_TheHandlerGetsTheDecodedDetailAndTheEnvelope(t *test
 	assert.Equal(t, "evt-1", got.ID)
 	assert.Equal(t, "OrderPaid", got.DetailType)
 	assert.Equal(t, "orders", got.Source)
+	assert.Empty(t, got.ReplayName, "a live delivery has no replay name")
+}
+
+func TestConsumeEventBridge_TheHandlerKnowsAReplayFromTheArchive(t *testing.T) {
+	t.Parallel()
+
+	c, _ := testContainer()
+	var got EventBridgeEvent[orderPaid]
+	h := c.ConsumeEventBridge(func(_ context.Context, _ *Container, e EventBridgeEvent[orderPaid]) error {
+		got = e
+		return nil
+	})
+
+	_, err := h.Invoke(lambdaContext(t), []byte(`{"id":"evt-1","detail-type":"OrderPaid","source":"orders","replay-name":"rebuild-2026-12-03","detail":{"orderId":"o-1"}}`))
+	require.NoError(t, err)
+	assert.Equal(t, "rebuild-2026-12-03", got.ReplayName)
+	assert.Equal(t, "o-1", got.Detail.OrderID)
 }
 
 func TestConsumeEventBridge_DecodesTheRawPayloadLambdaSends(t *testing.T) {

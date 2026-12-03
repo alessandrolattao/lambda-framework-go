@@ -9,6 +9,7 @@ import (
 	"strings"
 	"uuid"
 
+	"github.com/alessandrolattao/powertools-lambda-go/eventsource"
 	"github.com/alessandrolattao/powertools-lambda-go/logging"
 	"github.com/aws/aws-lambda-go/events"
 
@@ -147,7 +148,7 @@ func ExampleContainer_ConsumeEventBridge() {
 	h := c.ConsumeEventBridge(shipOrder) // in main: lambda.Start(h)
 
 	for _, detail := range []string{`{"orderId":"o-1"}`, `{}`} {
-		err := h.Call(context.Background(), events.EventBridgeEvent{ID: "evt-1", DetailType: "OrderPlaced", Detail: []byte(detail)})
+		err := h.Call(context.Background(), eventsource.EventBridgeEvent{ID: "evt-1", DetailType: "OrderPlaced", Detail: []byte(detail)})
 		fmt.Println(err)
 	}
 	// Output:

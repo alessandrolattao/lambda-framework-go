@@ -55,6 +55,6 @@ func handle(ctx context.Context, c *framework.Container, e framework.EventBridge
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("mark order %s paid: %w", detail.OrderID, errOrderNotFound)
 	}
-	c.Logger.InfoContext(ctx, "order paid", "orderId", detail.OrderID)
+	c.Logger.InfoContext(ctx, "order paid", "orderId", detail.OrderID, "replayName", e.ReplayName)
 	return nil
 }
