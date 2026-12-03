@@ -28,13 +28,13 @@ CREATE INDEX ASYNC orders_total ON orders (total);
 
 func ExampleUp() {
 	// In main: c := framework.New(), with the cluster endpoint in
-	// DSQL_ENDPOINT. This container, assembled by hand, has no database.
+	// DSQL_ENDPOINT. This container, assembled by hand, opens no database.
 	c := &framework.Container{Logger: logging.New(logging.WithWriter(io.Discard))}
 	h := c.Handle(migrate.Up(migrations)) // in main: lambda.Start(h)
 
 	_, err := h.Call(context.Background(), jsontext.Value(`{}`))
 	fmt.Println(err)
-	// Output: migrations need a database, and the container has none: set the Aurora DSQL endpoint (WithDSQLEndpoint or DSQL_ENDPOINT) or a Postgres connection string (WithDatabaseURL or DATABASE_URL)
+	// Output: migrations need a database: a Container assembled by hand creates no client: build it with New, and pass a fake with its With option
 }
 
 func ExampleResult() {

@@ -114,8 +114,8 @@ func measureStartup(t *testing.T, name string, memoryMB int) startup {
 		cold := fn.invoke(t, payload)
 		succeeded(cold)
 		require.NotZero(t, cold.initMs, "the first invocation is the cold one")
-		firstInit, ok := cold.recordWith(t, "container initialized")["durationMs"].(float64)
-		require.True(t, ok, "container initialized carries durationMs")
+		firstInit, ok := cold.recordWith(t, "database pool opened")["durationMs"].(float64)
+		require.True(t, ok, "database pool opened carries durationMs")
 		inits, firstInits, colds = append(inits, cold.initMs), append(firstInits, firstInit), append(colds, cold.latency)
 
 		for range warmInvocations {

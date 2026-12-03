@@ -26,8 +26,9 @@ type Result struct {
 	Applied []int64 `json:"applied"`
 }
 
-// errNoDatabase is the failure of a container without a database pool.
-var errNoDatabase = errors.New("migrations need a database, and the container has none: set the Aurora DSQL endpoint (WithDSQLEndpoint or DSQL_ENDPOINT) or a Postgres connection string (WithDatabaseURL or DATABASE_URL)")
+// errNoDatabase is the failure of a container whose database pool cannot be
+// opened; it wraps the container's own error, which says what is missing.
+var errNoDatabase = errors.New("migrations need a database")
 
 // errTransactional marks the migration files that do not declare
 // "-- +goose NO TRANSACTION".
@@ -58,11 +59,12 @@ func Up(fsys fs.FS) func(context.Context, *framework.Container, jsontext.Value) 
 
 // up applies the pending migrations, retrying conflicts with b.
 func up(ctx context.Context, c *framework.Container, fsys fs.FS, b backoff) (_ Result, err error) {
-	if c.DB == nil {
-		return Result{}, errNoDatabase
+	pool, err := c.DB(ctx)
+	if err != nil {
+		return Result{}, fmt.Errorf("%w: %w", errNoDatabase, err)
 	}
 
-	db := sql.OpenDB(retryConnector{Connector: stdlib.GetPoolConnector(c.DB), backoff: b})
+	db := sql.OpenDB(retryConnector{Connector: stdlib.GetPoolConnector(pool), backoff: b})
 	// The pool owns the connections: database/sql keeps none, so that the one
 	// goose used is back in the pool for the job wait, as pgx's
 	// GetPoolConnector asks.
@@ -98,7 +100,7 @@ func up(ctx context.Context, c *framework.Container, fsys fs.FS, b backoff) (_ R
 			return Result{}, migrationError(upErr, applied)
 		}
 		applied = append(applied, migration.Source.Version)
-		if waitErr := waitForJobs(ctx, c.DB, describe(migration.Source)); waitErr != nil {
+		if waitErr := waitForJobs(ctx, pool, describe(migration.Source)); waitErr != nil {
 			return Result{}, waitErr
 		}
 	}

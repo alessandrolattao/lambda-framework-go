@@ -526,7 +526,6 @@ func TestStream_FlushesTheInvocationMetrics(t *testing.T) {
 		WithLogging(logging.WithWriter(&bytes.Buffer{})),
 		WithMetrics(metrics.WithNamespace("Shop"), metrics.WithWriter(&emf)),
 	)
-	c.lifecycle = nil
 
 	_, _ = readStream(t, c, func(ctx context.Context, c *Container, _ events.APIGatewayProxyRequest, w http.ResponseWriter) error {
 		if err := c.Metrics.AddMetric(ctx, "PriceSent", metrics.Count, 1); err != nil {

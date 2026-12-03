@@ -3,7 +3,7 @@
 A small framework for AWS Lambda functions written in Go, on
 [Powertools for AWS Lambda (Go)](https://github.com/alessandrolattao/powertools-lambda-go): what AWS recommends,
 done the way AWS recommends it, in a comfortable shape. `main.go` configures;
-each handler receives its clients and does its job.
+each handler asks for the clients it needs and does its job.
 
 It wires the Powertools logger, tracer and metrics, the Powertools Event
 Handler router with typed, validated operations, the AWS SDK clients and a
@@ -62,8 +62,12 @@ type order struct {
 }
 
 func getOrder(ctx context.Context, c *framework.Container, in orderID) (order, error) {
+	db, err := c.DB(ctx)
+	if err != nil {
+		return order{}, response.InternalServerError(err, "serverError", "could not read the order", nil)
+	}
 	o := order{ID: in.ID}
-	err := c.DB.QueryRow(ctx, "SELECT total FROM orders WHERE id = $1", in.ID).Scan(&o.Total)
+	err = db.QueryRow(ctx, "SELECT total FROM orders WHERE id = $1", in.ID).Scan(&o.Total)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return order{}, response.NotFound("orderNotFound", "no order with this id", nil)
 	}
@@ -212,10 +216,14 @@ func watchOrder(ctx context.Context, c *framework.Container, req events.APIGatew
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 
+	db, err := c.DB(ctx)
+	if err != nil {
+		return err
+	}
 	sent := ""
 	for {
 		var status string
-		err := c.DB.QueryRow(ctx, "SELECT status FROM orders WHERE id = $1", req.PathParameters["id"]).Scan(&status)
+		err := db.QueryRow(ctx, "SELECT status FROM orders WHERE id = $1", req.PathParameters["id"]).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return response.NotFound("orderNotFound", "no order with this id", nil)
 		}
@@ -378,14 +386,16 @@ the framework's `Access-Control-Allow-Origin` replaces the router's.
   `CaptureLambdaHandler` (the invocation span, `ColdStart` and `Service`
   annotations) and, when metrics are configured, `LogMetrics` (one metric set
   per invocation, flushed at its end).
-- **Initialization once per cold start.** The AWS config, the clients
-  (`S3`, `EventBridge`, `SFN`, `Dynamo`, `Websocket`) and the database pool
-  (Postgres or Aurora DSQL) are created on the first invocation and reused
-  afterwards. A failed
-  initialization is retried by the next invocation. A client you put in a field
-  before that (a fake, in a test) is kept.
+- **Clients on first use.** A handler asks the container for what it needs:
+  `c.DB(ctx)`, `c.EventBridge(ctx)`, `c.S3(ctx)`, `c.SFN(ctx)`,
+  `c.Dynamo(ctx)`, `c.Websocket(ctx)`, and `c.AWSConfig(ctx)` for any other
+  SDK client. Each is created by its first call, with the AWS config loaded
+  once and the tracer wired in, and reused by every later call of the
+  execution environment; nothing needs setting up in `main`. A creation that
+  fails is retried by the next call. Only the accessors a function calls are
+  linked into its binary (see [Building a function](#building-a-function)).
 - **Per-invocation state in the context.** The handler shares the container,
-  which is read-only once initialized; the request id, the client's address
+  whose accessors are safe for concurrent invocations; the request id, the client's address
   (`client_ip`) and the metric set live in the context. Log with the Context
   methods (`c.Logger.InfoContext(ctx, ...)`) and the records carry them, also
   when one execution environment runs several invocations at once (Lambda
@@ -471,6 +481,8 @@ Options of `framework.New`:
 | `WithRouter(opts...)` | | Options of the Event Handler router (CORS, debug, strip prefixes, OpenAPI) |
 | `WithDatabaseURL(url)` | `DATABASE_URL` | Postgres connection string |
 | `WithDSQLEndpoint(endpoint)` | `DSQL_ENDPOINT` | Aurora DSQL cluster endpoint, in the region in `AWS_REGION` |
+| `WithDatabaseHost(host, port)` | | Connects the pool to another host and port, e.g. a tunnel on localhost from a task or a CLI |
+| `WithDB(pool)`, `WithEventBridge(client)`, `WithS3`, `WithSFN`, `WithDynamo`, `WithWebsocket` | | What the accessor returns instead of creating it: the fakes of a test |
 | `WithCORSOrigins(origins...)` | `CORS_ALLOW_ORIGINS`, else off | Origins a browser may call the API from (see [CORS](#cors)) |
 | `WithTrustedProxies(n)` | `0` | Proxies in front of API Gateway (CloudFront is 1), used to find the client IP |
 
@@ -485,16 +497,16 @@ for indented logs while developing...), Lambda's `AWS_LAMBDA_LOG_LEVEL`, and:
 | `DSQL_ENDPOINT` | Aurora DSQL cluster endpoint, when `WithDSQLEndpoint` is not used |
 | `CORS_ALLOW_ORIGINS` | Origins a browser may call the API from, separated by commas, when `WithCORSOrigins` is not used |
 | `AWS_REGION` | The region of the Aurora DSQL cluster; Lambda sets it to the function's own |
-| `WS_ENDPOINT` | WebSocket API endpoint; without it `Websocket` is nil |
+| `WS_ENDPOINT` | WebSocket API endpoint; without it `Websocket` returns an error |
 | `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` | A custom S3 endpoint (MinIO, LocalStack, Floci); S3 then uses path-style addressing |
 
 Metrics are on when `WithMetrics` is used or `POWERTOOLS_METRICS_NAMESPACE` is
 set; without them no invocation flushes an empty metric set.
 
 A container has at most one database: Postgres with a connection string,
-Aurora DSQL with a cluster endpoint. With neither there is no pool and `DB` is
-nil; with both, the first invocation fails. Either way `DB` is a
-`*pgxpool.Pool`, and handlers use it the same way.
+Aurora DSQL with a cluster endpoint. With neither, or with both, `DB` returns
+an error that says so. Either way `DB` returns a `*pgxpool.Pool`, and handlers
+use it the same way.
 
 ### Postgres
 
@@ -527,7 +539,7 @@ connection long after its cold start still gets in.
   the transaction that commits second fails with SQLSTATE `OC000`, `OC001` or
   `40001`, and is meant to be retried. The connector's
   [`occretry`](https://pkg.go.dev/github.com/awslabs/aurora-dsql-connectors/go/pgx/occretry)
-  package retries a transaction or a statement on `c.DB`.
+  package retries a transaction or a statement on the pool of `c.DB`.
 
 ### With SST
 
@@ -773,20 +785,41 @@ func main() {
 
 ## Testing a handler
 
-Build a `Container` by hand with fakes in its fields and call the business
-handler directly: a hand-built container is never initialized behind your back,
-and it does not trace.
+Build a `Container` with `New`, pass the fakes with the `With` options, and
+call the business handler directly: an accessor returns its fake and creates
+nothing.
 
 ```go
-c := &framework.Container{Logger: logging.New(logging.WithWriter(io.Discard)), EventBridge: fakeBus}
+c := framework.New(framework.WithLogging(logging.WithWriter(io.Discard)), framework.WithEventBridge(fakeBus), framework.WithDB(testPool))
 got, err := getOrder(t.Context(), c, orderID{ID: id})
 ```
+
+A `Container` assembled by hand, `&framework.Container{Logger: logger}`, suits
+a handler that uses no client: it does not trace, and its accessors create
+nothing and return an error.
 
 To go through the framework as well, routing and validation included, call the
 Lambda handler with an event: `c.HTTP().Call(ctx, request)`,
 `c.REST().Call(ctx, request)`, or `c.Handle(h).Call(ctx, event)`. A streaming
 handler answers with the stream: `r, err := c.Stream(op)(ctx, request)`, then
 read `r` to its end, the JSON metadata, 8 null bytes, then the body.
+
+## Building a function
+
+Build with the `lambda.norpc` tag:
+
+```sh
+GOFLAGS='-tags=lambda.norpc' go build -ldflags='-s -w' -o bootstrap ./cmd/orders
+```
+
+The tag leaves out aws-lambda-go's support for the retired `go1.x` runtime,
+which runs the handler over `net/rpc`; `provided.al2023` talks to the Lambda
+Runtime API and never uses it. Besides the code it removes, `net/rpc` looks
+methods up by name through reflection, which makes the Go linker keep every
+exported method of every type in the binary. Without it the linker drops what
+the function never calls, the accessors and the SDK clients it does not use
+included: a function that only answers a WebSocket ping goes from 31 MB to
+11 MB.
 
 ## Development
 

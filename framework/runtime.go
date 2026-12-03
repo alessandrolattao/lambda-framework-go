@@ -16,7 +16,6 @@ const (
 	errorTypeHandler       = "HandlerError"
 	errorTypeInvalidEvent  = "InvalidEvent"
 	errorTypeInvalidResult = "InvalidResult"
-	errorTypeInit          = "InitError"
 )
 
 // toRuntime hands err to aws-lambda-go as the failure Lambda records, named

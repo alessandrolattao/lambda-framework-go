@@ -13,13 +13,6 @@ import (
 	"github.com/alessandrolattao/powertools-lambda-go/metrics"
 	"github.com/alessandrolattao/powertools-lambda-go/tracing"
 	"github.com/aws/aws-lambda-go/events"
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/apigatewaymanagementapi"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	"github.com/aws/aws-sdk-go-v2/service/eventbridge"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/sfn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 
@@ -28,27 +21,22 @@ import (
 )
 
 // Container holds the dependencies a business handler works with: the
-// Powertools logger, tracer and metrics, the AWS SDK clients and the
-// database pool, to Postgres or to Aurora DSQL.
+// Powertools logger, tracer and metrics, and the accessors of the AWS SDK
+// clients and of the database pool, to Postgres or to Aurora DSQL.
 //
-// A Container built by New creates the clients it is missing and the
-// database pool on the first invocation, once per cold start; a client already
-// in a field (a test fake) is kept. A Container assembled by hand is used
-// exactly as it is; a nil Logger, Tracer or Metrics is simply not used.
+// A Container built by New hands a handler each client when it first asks for
+// it (S3, EventBridge, SFN, Dynamo, Websocket, DB, AWSConfig): the client is
+// created by that call and reused by every later one, so a function needs no
+// set-up for the clients it uses and does not carry the ones it does not. A
+// test passes its fakes with the With options of New. A Container assembled
+// by hand is used exactly as it is: a nil Logger, Tracer or Metrics is simply
+// not used, and its accessors create nothing and return an error.
 type Container struct {
-	Logger      *logging.Logger
-	Tracer      *tracing.Tracer
-	Metrics     *metrics.Metrics
-	S3          *s3.Client
-	EventBridge EventBridgeClient
-	SFN         SFNClient
-	Dynamo      *dynamodb.Client
-	Websocket   *apigatewaymanagementapi.Client
-	DB          *pgxpool.Pool
+	Logger  *logging.Logger
+	Tracer  *tracing.Tracer
+	Metrics *metrics.Metrics
 
-	awsConfig      aws.Config
-	databaseURL    string
-	dsqlEndpoint   string
+	clients        *clients
 	corsOrigins    []string
 	trustedProxies int
 	service        string
@@ -57,59 +45,10 @@ type Container struct {
 	metricsOpts    []metrics.Option
 	routerOpts     []eventhandler.Option
 	router         *eventhandler.Router
-
-	// lifecycle is a pointer so that copies of the container share it with
-	// the original.
-	lifecycle *lifecycle
 }
-
-// EventBridgeClient is the part of *eventbridge.Client handlers use.
-// Using an interface allows tests to inject a fake without hitting AWS.
-type EventBridgeClient interface {
-	PutEvents(ctx context.Context, params *eventbridge.PutEventsInput, optFns ...func(*eventbridge.Options)) (*eventbridge.PutEventsOutput, error)
-}
-
-// SFNClient is the part of *sfn.Client handlers use.
-// Using an interface allows tests to inject a fake without hitting AWS.
-type SFNClient interface {
-	StartExecution(ctx context.Context, params *sfn.StartExecutionInput, optFns ...func(*sfn.Options)) (*sfn.StartExecutionOutput, error)
-}
-
-var (
-	_ EventBridgeClient = (*eventbridge.Client)(nil)
-	_ SFNClient         = (*sfn.Client)(nil)
-)
 
 // Option configures a Container built by New.
 type Option func(*Container)
-
-// WithDatabaseURL sets the Postgres connection string, in URL
-// (postgres://user:pass@host:5432/db?sslmode=require) or keyword/value form.
-// Without it New reads DATABASE_URL; with neither, and no DSQL endpoint, the
-// container has no pool.
-//
-// An application deployed with SST reads the linked database resource in its
-// main and passes the string here: the password then stays in the encrypted
-// bundle SST ships, instead of a plaintext environment variable.
-func WithDatabaseURL(url string) Option {
-	return func(c *Container) { c.databaseURL = url }
-}
-
-// WithDSQLEndpoint sets the endpoint of the Aurora DSQL cluster the pool
-// connects to, <cluster id>.dsql.<region>.on.aws, in the region in
-// AWS_REGION. Without it New reads DSQL_ENDPOINT.
-//
-// DSQL has no password: the pool connects as the database user admin with an
-// IAM token, which the AWS connector signs for every new connection with the
-// function's credentials. The function's role needs dsql:DbConnectAdmin on
-// the cluster; an SST link to the cluster grants it.
-//
-// A container gets one database: a DSQL endpoint together with a Postgres
-// connection string (WithDatabaseURL or DATABASE_URL) fails the
-// initialization.
-func WithDSQLEndpoint(endpoint string) Option {
-	return func(c *Container) { c.dsqlEndpoint = endpoint }
-}
 
 // WithTrustedProxies tells the container how many proxies of yours sit in
 // front of API Gateway (CloudFront is one), so that ClientIP and the logs find
@@ -155,9 +94,9 @@ func WithMetrics(opts ...metrics.Option) Option {
 }
 
 // New returns a Container with the Powertools logger and tracer ready, and
-// the metrics when they are configured (see WithMetrics). The AWS clients and the database pool follow on the first invocation
-// (see Handle), or on an explicit InitDB / InitEventBridge outside the Lambda
-// lifecycle.
+// the metrics when they are configured (see WithMetrics). The AWS clients and
+// the database pool are created when a handler first asks for them (see the
+// Container).
 //
 // The utilities read their usual POWERTOOLS_* environment variables; the
 // options above come first. New also routes the standard log package, which
@@ -170,11 +109,12 @@ func WithMetrics(opts ...metrics.Option) Option {
 // per process, so build one Container per process.
 func New(opts ...Option) *Container {
 	c := &Container{
-		databaseURL:  os.Getenv("DATABASE_URL"),
-		dsqlEndpoint: os.Getenv("DSQL_ENDPOINT"),
-		corsOrigins:  parseOrigins(os.Getenv("CORS_ALLOW_ORIGINS")),
-		service:      defaultService(),
-		lifecycle:    &lifecycle{},
+		clients: &clients{
+			databaseURL:  os.Getenv("DATABASE_URL"),
+			dsqlEndpoint: os.Getenv("DSQL_ENDPOINT"),
+		},
+		corsOrigins: parseOrigins(os.Getenv("CORS_ALLOW_ORIGINS")),
+		service:     defaultService(),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -222,9 +162,7 @@ func (c *Container) restClientIP(r *events.APIGatewayProxyRequest) string {
 // needs it, since every invocation flushes its spans and the environment is
 // frozen and discarded as a whole; a task or CLI calls it before exiting.
 func (c *Container) Close(ctx context.Context) error {
-	if c.DB != nil {
-		c.DB.Close()
-	}
+	c.closeDB()
 	if c.Tracer == nil {
 		return nil
 	}

@@ -17,13 +17,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-var (
-	// errPanicked marks the span of an invocation that panicked.
-	errPanicked = errors.New("handler panicked")
-
-	// errInitialize wraps a failure to initialize the container.
-	errInitialize = errors.New("initialize container")
-)
+// errPanicked marks the span of an invocation that panicked.
+var errPanicked = errors.New("handler panicked")
 
 // Handle adapts h, a business handler that answers with a result, into the
 // handler lambda.Start expects:
@@ -39,9 +34,8 @@ var (
 // correlation id, sampling, buffering), the tracer's CaptureLambdaHandler
 // (the invocation span, ColdStart and Service annotations) and the metrics'
 // LogMetrics (one metric set per invocation, flushed at its end). Inside
-// them the container is initialized (once per cold start), the business
-// handler runs in a "## businessLogic" span, and a returned error or a panic
-// is reported through the logger.
+// them the business handler runs in a "## businessLogic" span, and a returned
+// error or a panic is reported through the logger.
 func (c *Container) Handle[E, R any](h func(context.Context, *Container, E) (R, error)) Handler[E, R] {
 	handler := Handler[E, R]{c: c, fn: h}
 	correlation := correlationPath[E]()
@@ -151,9 +145,6 @@ func (h Handler[E, R]) invoke(ctx context.Context, payload jsontext.Value) (json
 	}
 	result, err := h.callInner(ctx, event)
 	if err != nil {
-		if errors.Is(err, errInitialize) {
-			return nil, toRuntime(err, errorTypeInit)
-		}
 		return nil, toRuntime(err, errorType(err, errorTypeHandler))
 	}
 	out, err := json.Marshal(result, json.Deterministic(true))
@@ -230,8 +221,8 @@ func decodeEvent[E any](payload []byte) (E, error) {
 // invoke runs one invocation of a business handler: everything Handler and
 // Consumer share.
 //
-// The business handler shares the container: it is read-only once
-// initialized, and what belongs to the invocation (the request id, the
+// The business handler shares the container, which the accessors make safe
+// for concurrent invocations; what belongs to the invocation (the request id, the
 // client's address, the metric set) lives in the context, which the
 // Powertools logger and metrics read it from.
 func (c *Container) invoke(ctx context.Context, event any, run func(context.Context, *Container) error) (err error) {
@@ -249,10 +240,6 @@ func (c *Container) invoke(ctx context.Context, event any, run func(context.Cont
 
 	if api {
 		logging.AppendKeys(ctx, "client_ip", c.apiClientIP(event))
-	}
-
-	if initErr := c.initialize(ctx, logger); initErr != nil {
-		return reportError(ctx, logger, fmt.Errorf("%w: %w", errInitialize, initErr))
 	}
 
 	logEvent(ctx, logger, event)

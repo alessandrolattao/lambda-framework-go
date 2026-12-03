@@ -61,7 +61,7 @@ func TestOrdersEvents(t *testing.T) {
 		assert.Equal(t, "null", string(inv.body), "a consumer answers null")
 		assert.Equal(t, "paid", orderStatus(t, id))
 		assert.Equal(t, id, inv.recordWith(t, "order paid").str("orderId"))
-		assert.Equal(t, inv.requestID, inv.recordWith(t, "container initialized").str("function_request_id"),
+		assert.Equal(t, inv.requestID, inv.recordWith(t, "database pool opened").str("function_request_id"),
 			"the cold start is tied to the invocation that paid for it")
 
 		server, _ := suite.xray.trace(t, inv.requestID)

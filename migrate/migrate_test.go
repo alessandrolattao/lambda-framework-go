@@ -59,10 +59,13 @@ func TestResult_EncodesAsTheInvocationAnswer(t *testing.T) {
 }
 
 func TestUp_FailsWithoutADatabase(t *testing.T) {
-	t.Parallel()
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DSQL_ENDPOINT", "")
 	fsys := migrations(map[string]string{"00001_orders.sql": noTx + "CREATE TABLE orders (id bigint PRIMARY KEY);\n"})
+	c := framework.New()
+	c.Logger = quietLogger()
 
-	_, err := Up(fsys)(t.Context(), &framework.Container{Logger: quietLogger()}, nil)
+	_, err := Up(fsys)(t.Context(), c, nil)
 
 	require.ErrorIs(t, err, errNoDatabase)
 	assert.ErrorContains(t, err, "DSQL_ENDPOINT")
@@ -104,7 +107,7 @@ func TestUp_RefusesMigrationsInATransactionBeforeRunningAnything(t *testing.T) {
 		"00003_seed.sql":      "-- +goose Up\nINSERT INTO customers VALUES (1);\n",
 	})
 
-	_, err = Up(fsys)(t.Context(), &framework.Container{Logger: quietLogger(), DB: pool}, nil)
+	_, err = Up(fsys)(t.Context(), newContainer(pool), nil)
 
 	require.ErrorIs(t, err, errTransactional)
 	require.ErrorContains(t, err, "00001_orders.sql, 00003_seed.sql")
@@ -151,7 +154,23 @@ func postgresContainer(t *testing.T) *framework.Container {
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	return &framework.Container{Logger: quietLogger(), DB: pool}
+	return newContainer(pool)
+}
+
+// newContainer is a container built by New whose DB is pool, with a quiet
+// logger.
+func newContainer(pool *pgxpool.Pool) *framework.Container {
+	c := framework.New(framework.WithDB(pool))
+	c.Logger = quietLogger()
+	return c
+}
+
+// dbOf is the database pool of c.
+func dbOf(t *testing.T, c *framework.Container) *pgxpool.Pool {
+	t.Helper()
+	pool, err := c.DB(t.Context())
+	require.NoError(t, err)
+	return pool
 }
 
 // testContext bounds a test that could deadlock on its one connection.
@@ -166,7 +185,7 @@ func testContext(t *testing.T) context.Context {
 func dbVersion(t *testing.T, c *framework.Container) int64 {
 	t.Helper()
 	var version int64
-	require.NoError(t, c.DB.QueryRow(t.Context(), "SELECT max(version_id) FROM goose_db_version").Scan(&version))
+	require.NoError(t, dbOf(t, c).QueryRow(t.Context(), "SELECT max(version_id) FROM goose_db_version").Scan(&version))
 	return version
 }
 
@@ -174,7 +193,7 @@ func dbVersion(t *testing.T, c *framework.Container) int64 {
 func tableExists(t *testing.T, c *framework.Container, table string) bool {
 	t.Helper()
 	var exists bool
-	require.NoError(t, c.DB.QueryRow(t.Context(), "SELECT to_regclass($1) IS NOT NULL", table).Scan(&exists))
+	require.NoError(t, dbOf(t, c).QueryRow(t.Context(), "SELECT to_regclass($1) IS NOT NULL", table).Scan(&exists))
 	return exists
 }
 
@@ -203,7 +222,7 @@ func TestUp_OnPostgres_AppliesTheMigrationsThenNothing(t *testing.T) {
 	assert.Equal(t, 3, strings.Count(logs.String(), `"message":"migration completed"`), logs.String())
 
 	var total int64
-	require.NoError(t, c.DB.QueryRow(ctx, "SELECT total FROM orders WHERE id = 1").Scan(&total))
+	require.NoError(t, dbOf(t, c).QueryRow(ctx, "SELECT total FROM orders WHERE id = 1").Scan(&total))
 	assert.Equal(t, int64(42), total)
 
 	out, err = h.Invoke(ctx, []byte(`{}`))
@@ -271,7 +290,7 @@ func TestRetryConnector_OnPostgres_RetriesOnlyOutsideATransaction(t *testing.T) 
 	c := postgresContainer(t)
 	ctx := testContext(t)
 	clock := &fakeClock{}
-	db := sql.OpenDB(retryConnector{Connector: stdlib.GetPoolConnector(c.DB), backoff: testBackoff(clock)})
+	db := sql.OpenDB(retryConnector{Connector: stdlib.GetPoolConnector(dbOf(t, c)), backoff: testBackoff(clock)})
 	db.SetMaxIdleConns(0)
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 	const conflict = "DO $$ BEGIN RAISE EXCEPTION 'lost a conflict' USING ERRCODE = 'OC001'; END $$"
@@ -346,7 +365,7 @@ func TestUp_OnDSQL_WaitsForTheIndexJob(t *testing.T) {
 	_, err = pool.Exec(ctx, "SET search_path = "+schema)
 	require.NoError(t, err)
 
-	c := &framework.Container{Logger: quietLogger(), DB: pool}
+	c := newContainer(pool)
 	h := c.Handle(Up(migrations(map[string]string{
 		"00001_orders.sql": noTx +
 			"CREATE TABLE orders (id uuid PRIMARY KEY, total bigint NOT NULL);\n" +

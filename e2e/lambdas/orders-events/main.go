@@ -38,7 +38,11 @@ func handle(ctx context.Context, c *framework.Container, e events.CloudWatchEven
 		return fmt.Errorf("decode OrderPaid detail (eventId=%s): %w", e.ID, err)
 	}
 
-	tag, err := c.DB.Exec(ctx, "UPDATE orders SET status = 'paid' WHERE id = $1", detail.OrderID)
+	db, err := c.DB(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := db.Exec(ctx, "UPDATE orders SET status = 'paid' WHERE id = $1", detail.OrderID)
 	if err != nil {
 		return fmt.Errorf("mark order %s paid: %w", detail.OrderID, err)
 	}

@@ -37,8 +37,11 @@
 //
 // Every invocation runs through the Powertools decorators (the logger's
 // InjectContext, the tracer's CaptureLambdaHandler, the metrics' LogMetrics
-// when metrics are configured). The AWS clients and the database pool are
-// created on the first invocation and reused by every warm one. What belongs
+// when metrics are configured). A handler asks the container for the AWS
+// clients and the database pool it needs (c.DB(ctx), c.EventBridge(ctx),
+// c.S3(ctx)...): each is created by its first call and reused by every later
+// one. Build with -tags lambda.norpc, so that the binary carries only the
+// clients the function calls (see the README). What belongs
 // to one invocation (its request id, the client's address, its metric set)
 // lives in the context: log with the Context methods (InfoContext,
 // ErrorContext) so that records carry it, also when the execution environment

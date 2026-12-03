@@ -43,8 +43,12 @@ type orderID struct {
 }
 
 func getOrder(ctx context.Context, c *framework.Container, in orderID) (eventhandler.Response[order], error) {
+	db, err := c.DB(ctx)
+	if err != nil {
+		return eventhandler.Response[order]{}, response.InternalServerError(err, "serverError", "could not read the order", nil)
+	}
 	var o order
-	err := c.DB.QueryRow(ctx, "SELECT id, total_cents, status, created_at FROM orders WHERE id = $1", in.ID).
+	err = db.QueryRow(ctx, "SELECT id, total_cents, status, created_at FROM orders WHERE id = $1", in.ID).
 		Scan(&o.ID, &o.TotalCents, &o.Status, &o.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return eventhandler.Response[order]{}, response.NotFound("orderNotFound", "no order "+in.ID.String(), nil)
@@ -62,7 +66,11 @@ type listInput struct {
 }
 
 func listOrders(ctx context.Context, c *framework.Container, in listInput) (eventhandler.Response[[]byte], error) {
-	rows, err := c.DB.Query(ctx, "SELECT id, total_cents, status, created_at FROM orders ORDER BY created_at, id")
+	db, err := c.DB(ctx)
+	if err != nil {
+		return eventhandler.Response[[]byte]{}, response.InternalServerError(err, "serverError", "could not list the orders", nil)
+	}
+	rows, err := db.Query(ctx, "SELECT id, total_cents, status, created_at FROM orders ORDER BY created_at, id")
 	if err != nil {
 		return eventhandler.Response[[]byte]{}, response.InternalServerError(
 			fmt.Errorf("list orders: %w", err), "serverError", "could not list the orders", nil)
@@ -84,8 +92,12 @@ type newOrder struct {
 }
 
 func createOrder(ctx context.Context, c *framework.Container, in newOrder) (order, error) {
+	db, err := c.DB(ctx)
+	if err != nil {
+		return order{}, response.InternalServerError(err, "serverError", "could not create the order", nil)
+	}
 	var o order
-	err := c.DB.QueryRow(ctx,
+	err = db.QueryRow(ctx,
 		"INSERT INTO orders (total_cents) VALUES ($1) RETURNING id, total_cents, status, created_at", in.Body.TotalCents).
 		Scan(&o.ID, &o.TotalCents, &o.Status, &o.CreatedAt)
 	if err != nil {

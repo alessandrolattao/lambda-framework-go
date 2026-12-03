@@ -49,7 +49,7 @@ func tracedContainer(t *testing.T) (*Container, *tracetest.SpanRecorder) {
 	t.Helper()
 	tp, recorder := recordingTracer(t)
 	c := New(WithTracerProvider(tp), WithLogging(logging.WithWriter(&bytes.Buffer{})))
-	c.lifecycle = nil // no AWS clients
+
 	return c, recorder
 }
 
@@ -129,7 +129,11 @@ func TestHandle_AWSCallsAreSpansUnderTheHandler(t *testing.T) {
 	c := New(WithTracerProvider(tp), WithLogging(logging.WithWriter(&bytes.Buffer{})))
 
 	h := c.Consume(func(ctx context.Context, c *Container, _ jsontext.Value) error {
-		_, err := c.S3.ListBuckets(ctx, &s3.ListBucketsInput{})
+		client, err := c.S3(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = client.ListBuckets(ctx, &s3.ListBucketsInput{})
 		return err
 	})
 	require.NoError(t, h.Call(lambdaContext(t), jsontext.Value(`{}`)))

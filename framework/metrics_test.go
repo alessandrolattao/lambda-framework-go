@@ -31,7 +31,6 @@ func TestHandle_FlushesTheInvocationMetrics(t *testing.T) {
 		WithLogging(logging.WithWriter(&bytes.Buffer{})),
 		WithMetrics(metrics.WithNamespace("Shop"), metrics.WithWriter(&emf)),
 	)
-	c.lifecycle = nil
 
 	h := lambda.NewHandler(c.Consume(func(ctx context.Context, c *Container, _ jsontext.Value) error {
 		return c.Metrics.AddMetric(ctx, "OrderPlaced", metrics.Count, 1)

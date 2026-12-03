@@ -125,19 +125,20 @@ func TestHandle_TheRuntimeGetsANamedFailure(t *testing.T) {
 	}
 }
 
-func TestHandle_AnInitFailureIsAnInitError(t *testing.T) {
+func TestHandle_AClientThatCannotBeCreatedFailsTheInvocation(t *testing.T) {
 	t.Setenv("AWS_REGION", testRegion)
 	t.Setenv("AWS_PROFILE", "profile-that-does-not-exist")
 	c := New()
 	c.Logger = quietLogger()
 
-	_, err := c.Consume(func(context.Context, *Container, jsontext.Value) error { return nil }).
-		Invoke(lambdaContext(t), []byte(`{}`))
+	_, err := c.Consume(func(ctx context.Context, inv *Container, _ jsontext.Value) error {
+		_, err := inv.EventBridge(ctx)
+		return err
+	}).Invoke(lambdaContext(t), []byte(`{}`))
 
 	failure, ok := errors.AsType[messages.InvokeResponse_Error](err)
 	require.True(t, ok)
-	assert.Contains(t, failure.Message, "initialize container")
-	assert.Equal(t, errorTypeInit, failure.Type)
+	assert.Contains(t, failure.Message, "load the AWS config")
 }
 
 func TestHandle_EveryAPIRequestLogsHowItEnded(t *testing.T) {
@@ -155,13 +156,21 @@ func TestHandle_EveryAPIRequestLogsHowItEnded(t *testing.T) {
 	assert.Contains(t, logged.String(), `"status":404,"routeKey":"GET /orders/{id}","durationMs":`, "a 4xx leaves a trace too")
 }
 
-func TestInitialize_LogsWithTheInvocationRequestID(t *testing.T) {
+func TestAccessors_LogTheFirstCreationWithTheInvocationRequestID(t *testing.T) {
 	t.Setenv("AWS_REGION", testRegion)
 	var logged bytes.Buffer
 	c := New(WithLogging(logging.WithWriter(&logged)))
 
-	h := c.Consume(func(context.Context, *Container, jsontext.Value) error { return nil })
+	h := c.Consume(func(ctx context.Context, inv *Container, _ jsontext.Value) error {
+		_, err := inv.EventBridge(ctx)
+		return err
+	})
 	require.NoError(t, h.Call(lambdaContext(t), jsontext.Value(`{}`)))
-	assert.Contains(t, logged.String(), `"message":"container initialized"`)
+	assert.Contains(t, logged.String(), `"message":"AWS config loaded"`)
 	assert.Contains(t, logged.String(), `"function_request_id":"req-1"`)
+	assert.Contains(t, logged.String(), `"durationMs":`)
+
+	logged.Reset()
+	require.NoError(t, h.Call(lambdaContext(t), jsontext.Value(`{}`)))
+	assert.NotContains(t, logged.String(), "AWS config loaded", "a warm invocation loads nothing")
 }

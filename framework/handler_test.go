@@ -119,18 +119,22 @@ func TestConsume_ReportsTheError(t *testing.T) {
 	assert.Contains(t, logged.String(), "handler returned an error")
 }
 
-func TestHandle_InitializesAContainerBuiltByNew(t *testing.T) {
+func TestHandle_AClientOfOneInvocationServesTheNext(t *testing.T) {
 	t.Setenv("AWS_REGION", "eu-west-1")
 	c := New()
 	c.Logger = quietLogger()
 
-	h := c.Consume(func(_ context.Context, inv *Container, _ events.CloudWatchEvent) error {
-		assert.NotNil(t, inv.S3, "the copy sees the clients the first invocation built")
-		return nil
+	var got []any
+	h := c.Consume(func(ctx context.Context, inv *Container, _ events.CloudWatchEvent) error {
+		client, err := inv.S3(ctx)
+		got = append(got, client)
+		return err
 	})
 
 	require.NoError(t, h.Call(lambdaContext(t), events.CloudWatchEvent{}))
-	assert.NotNil(t, c.S3, "the clients stay on the shared container for the next invocation")
+	require.NoError(t, h.Call(lambdaContext(t), events.CloudWatchEvent{}))
+	require.Len(t, got, 2)
+	assert.Same(t, got[0], got[1], "the warm invocation reuses the client of the cold one")
 }
 
 // TestHandle_DirectInvokeThroughTheLambdaRuntime runs the wrapped handler the

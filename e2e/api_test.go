@@ -247,7 +247,7 @@ func testOrdersAPI(t *testing.T, api apiType) {
 		assert.Equal(t, inv.requestID, received.str("function_request_id"))
 		assert.Equal(t, callerIP, received.str("client_ip"))
 
-		assert.Equal(t, inv.requestID, inv.recordWith(t, "container initialized").str("function_request_id"))
+		assert.Equal(t, inv.requestID, inv.recordWith(t, "database pool opened").str("function_request_id"))
 		completed := inv.recordWith(t, "API request completed")
 		assert.InDelta(t, 201, completed["status"], 0)
 		assert.Equal(t, "POST /orders", completed.str("routeKey"))
